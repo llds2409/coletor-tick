@@ -2,6 +2,7 @@ import datetime as dt
 import io
 import json
 import os
+import re
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -104,5 +105,25 @@ class WatchdogTests(unittest.TestCase):
 
     def test_invalid_history(self):
         self.assertEqual(watchdog.assess(clock(12),None)[0]['outcome'],'invalid_history')
+
+    def test_workflow_nominal_slots(self):
+        root=Path(__file__).resolve().parent
+        path=root.parent/'.github/workflows/coletor-tick.yml'
+        if not path.exists(): path=root/'coletor-tick.yml'  # local pre-commit layout
+        expressions=re.findall(r"cron: '([^']+)'",path.read_text())
+        slots=[]
+        for expr in expressions:
+            minutes,hours,*_=expr.split()
+            if '-' in hours:
+                a,b=map(int,hours.split('-')); hours=range(a,b+1)
+            else: hours=[int(hours)]
+            for hour in hours:
+                for minute in map(int,minutes.split(',')):
+                    slots.append((hour,minute))
+        self.assertEqual(len(slots),58)
+        self.assertEqual(len(set(slots)),58)
+        for hour,minute in slots:
+            self.assertNotEqual(minute,0)
+            self.assertTrue(tick.in_window(dt.datetime(2026,11,28,hour,minute,tzinfo=dt.timezone.utc)))
 
 if __name__=='__main__': unittest.main()
