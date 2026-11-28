@@ -1,64 +1,33 @@
-# Agendador gratuito do DOU Coletor ("tick").
-# Use num repositório PÚBLICO criado só para isso (minutos do Actions grátis e ilimitados).
-# O token NUNCA fica no arquivo: cadastre em Settings > Secrets and variables > Actions:
-#   COLETOR_URL         https://coletor.diariomonitor.com.br
-#   COLETOR_TICK_TOKEN  o mesmo valor de COLLECTOR_TICK_TOKEN nos Secrets de produção do Replit
-#
-# Atenção: o GitHub desativa workflows agendados em repositórios públicos após 60 dias sem
-# atividade no repositório. Faça um commit qualquer (ex.: editar este comentário) pelo menos
-# uma vez por mês, ou reative o workflow na aba Actions se ele for desativado.
-
 name: Coletor DOU - tick
 
 on:
   schedule:
-    # Horários em UTC (Brasília = UTC-3).
-    # 05:30–09:50 BRT: a cada 10 min (janela da edição do dia).
-    - cron: "30,40,50 8 * * *"
-    - cron: "*/10 9-12 * * *"
-    # 10:00–20:00 BRT: a cada 20 min (extras, retentativas e Fonte C).
-    - cron: "*/20 13-23 * * *"
+    # UTC; BRT = UTC-3. Evita o início da hora (pico do GitHub Actions).
+    - cron: '32,42,52 8 * * *'
+    - cron: '2,12,22,32,42,52 9-12 * * *'
+    - cron: '7,27,47 13-22 * * *'
+    - cron: '7 23 * * *'
   workflow_dispatch: {}
+
+permissions:
+  contents: read
 
 concurrency:
   group: coletor-tick
   cancel-in-progress: false
 
-permissions: {}
-
 jobs:
   tick:
+    # Manual executions from feature branches never use production credentials.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
-      - name: Chamar o tick do Coletor
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Chamar tick e registrar resultado estruturado
         env:
           COLETOR_URL: ${{ secrets.COLETOR_URL }}
           TOKEN: ${{ secrets.COLETOR_TICK_TOKEN }}
-        run: |
-          if [ -z "$COLETOR_URL" ] || [ -z "$TOKEN" ]; then
-            echo "::notice::Secrets não configurados; nada a fazer."
-            exit 0
-          fi
-          status=$(curl -sS -o response.json -w '%{http_code}' --max-time 300 \
-            -X POST \
-            -H "Authorization: Bearer ${TOKEN}" \
-            -H "Content-Type: application/json" \
-            -d '{"budgetMs":270000}' \
-            "${COLETOR_URL%/}/api/collector/tick" || echo "000")
-          echo "HTTP $status"
-          cat response.json 2>/dev/null; echo
-          case "$status" in
-            200) ;;
-            409) echo "::notice::Outro tick em andamento (busy)."; exit 0 ;;
-            *)   echo "::error::Tick respondeu HTTP $status"; exit 1 ;;
-          esac
-          # Falha (e o GitHub avisa por e-mail) quando a coleta oficial pede o operador.
-          if [ "$(jq -r '.needsOperator // false' response.json)" = "true" ]; then
-            echo "::error::O Coletor precisa do operador: $(jq -r '.official.message // ""' response.json)"
-            exit 1
-          fi
-          # Erro na Fonte C (contingência): só aviso no log, sem e-mail a cada tick.
-          if [ "$(jq -r '.fonteC.state // ""' response.json)" = "error" ]; then
-            echo "::warning::Fonte C com erro — veja o Histórico no painel do Coletor."
-          fi
+        run: python3 scripts/tick.py
